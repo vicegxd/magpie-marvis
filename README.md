@@ -70,7 +70,7 @@ Marvis 免费账号 **一个号每天 1000 万计费 token**（`total_tokens`）
 ## 装
 
 ```bash
-magpie plugin add zuanyhuan-sudo/magpie-marvis-fix
+magpie plugin add vicegxd/magpie-marvis
 ```
 
 > 这是 **0.2.58 修复分支**：上游 `MYCF711/magpie-marvis` 已暂停维护（停在 0.2.57，
