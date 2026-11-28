@@ -103,11 +103,42 @@ native/
 └── beacon_wrapper.dll
 ```
 
-也可以直接在 Windows 上运行（会搜索常见安装目录并复制）：
+也可以直接在 Windows 上运行，让脚本自动找并复制：
 
 ```bat
 node tools\extract-native.mjs
+node tools\extract-native.mjs --check
 ```
+
+自动查找会先读浏览器扩展的 native messaging 配置
+（`%LOCALAPPDATA%\Marvis\nmh\*.json` 里记录的真实安装路径），再看
+`%ProgramFiles%\Tencent\Marvis\Application\<version>\win32-native`。
+**Marvis 允许装到任意目录**（例如 `F:\sofaware\marvis`），这种情况用参数指定即可：
+
+```bat
+node tools\extract-native.mjs "F:\sofaware\marvis"
+```
+
+`--check` 会立刻试签一张 uskey 并打印指纹状态，用来确认链路真的通了：
+
+```text
+指纹状态：{ "native": true, "backend": "native", "qimei36Length": 36, "error": "" }
+试签 uskey：CsDVDCERLSyvTG9gk8jSZMzz…（长度 524）
+✓ 已能用 Beacon SDK 现签 uskey
+```
+
+> `native/` 里的二进制**不会**随 npm/GitHub 安装分发（见 `.gitignore`），
+> 所以 `magpie plugin add` 装完后目录是空的。插件会**自动回落到本机已安装的
+> Marvis 客户端**（通过 `%LOCALAPPDATA%\Marvis\nmh\*.json` 找到真实安装路径），
+> 一般不需要手工复制。想确认走的是哪条路：
+>
+> ```bat
+> node tools\extract-native.mjs --check
+> ```
+>
+> 输出里的 `"source": "plugin"` 表示用的是插件 `native/`，
+> `"source": "client"` 表示直接读客户端目录。两个都没有时才会退回随机 uskey。
+> 安装目录通常是 `%USERPROFILE%\.config\magpie\plugins\node_modules\magpie-marvis`。
 
 可选：把真实 qimei36 写进 `native/qimei36.txt`，或设置环境变量 `MARVIS_QIMEI36`；
 插件也会自动扫描 `%APPDATA%\Tencent\Marvis` / `%LOCALAPPDATA%\Tencent\Marvis` 里的客户端数据。

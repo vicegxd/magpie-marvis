@@ -193,6 +193,15 @@ test("native 目录若存在则 4 个文件必须齐全（缺一个就静默返�
   }
 })
 
+test("native/ 缺失时回落到本机 Marvis 客户端（升级插件后不必重抄二进制）", () => {
+  // 插件安装包不带 native/，每次 `magpie plugin add` 升级都会清空这个目录。
+  // fingerprint.nativeDir() 必须能自己找到客户端，否则用户升级后又会 4100404。
+  const source = readFileSync(new URL("../src/marvis/fingerprint.mjs", import.meta.url), "utf8")
+  assert.match(source, /export function nativeDir\(\)/)
+  assert.match(source, /Marvis", "nmh"/, "应按 native messaging 配置找真实安装路径")
+  assert.match(source, /versionFromDir\(dir\) \|\| APP_VERSION/, "读客户端目录时用客户端自己的版本号")
+})
+
 test("config() 合并：用户改过的值优先，插件只补缺", async () => {
   const { mergeModels } = await import("../src/hooks/config.mjs")
   const { staticModels } = await import("../src/context.mjs")

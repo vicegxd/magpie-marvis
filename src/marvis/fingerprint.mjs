@@ -5,18 +5,20 @@
 // 随机 uskey 第一次请求就会 4100404（issue #70 / #71 / #72）。
 //
 // 本模块按优先级走三条路：
-//   1. native/ 里的官方 Beacon SDK（beacon_napi.node）—— 推荐；
+//   1. 官方 Beacon SDK（beacon_napi.node）：插件 native/ 优先，其次直接读本机
+//      Marvis 客户端的 win32-native —— 推荐；
 //   2. MARVIS_USKEY_URL 指向的外部出票服务（Docker / 容器场景）；
 //   3. 仅开发兜底：MARVIS_ALLOW_RANDOM_USKEY=1 时随机生成。
 //
-// native/ 需要的 4 个文件：beacon_napi.node / qimei.dll / beacon_sdk.dll / beacon_wrapper.dll
-// 从本机 Marvis 客户端的 win32-native 目录复制。qimei36 可以放在 native/qimei36.txt，
-// 也可以用环境变量 MARVIS_QIMEI36 传入。
+// native/ 需要的 4 个文件：beacon_napi.node / qimei.dll / beacon_sdk.dll / beacon_wrapper.dll。
+// 插件安装包不带 native/（见 .gitignore），所以每次 `magpie plugin add` 升级后目录都会空；
+// 这时会自动回落到本机已安装的 Marvis 客户端，不需要再复制一遍。
+// qimei36 可以放在 native/qimei36.txt，也可以用环境变量 MARVIS_QIMEI36 传入。
 
 import { randomBytes } from "node:crypto"
 import { createRequire } from "node:module"
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const require = createRequire(import.meta.url)
@@ -27,6 +29,92 @@ export const NATIVE_DIR = process.env.MARVIS_NATIVE_DIR || join(HERE, "..", ".."
 
 /** 四个文件一起才工作（beacon_napi.node 靠同目录兄弟 DLL 动态加载） */
 const REQUIRED = ["beacon_napi.node", "qimei.dll", "beacon_sdk.dll", "beacon_wrapper.dll"]
+
+/**
+ * 找本机 Marvis 客户端的 win32-native 目录。
+ *
+ * Marvis 允许装到任意目录（`F:\sofaware\marvis` 这种），所以先读浏览器扩展的
+ * native messaging 配置（%LOCALAPPDATA%\Marvis\nmh\*.json 里记着真实路径），
+ * 再退回 Program Files 的常规位置。
+ */
+function findClientNativeDir() {
+  /** @type {string[]} */
+  const found = []
+
+  const addAppDir = (appDir) => {
+    if (!appDir) return
+    let versions = []
+    try {
+      versions = readdirSync(appDir).sort().reverse()
+    } catch {
+      return
+    }
+    for (const ver of versions) {
+      const dir = join(appDir, ver, "win32-native")
+      if (REQUIRED.every((f) => existsSync(join(dir, f))) && !found.includes(dir)) found.push(dir)
+    }
+  }
+
+  /** 把入参当成 win32-native / Application / Marvis / 安装根都试一遍 */
+  const addAny = (input, hops = 6) => {
+    if (!input) return
+    const p = resolve(String(input))
+    if (REQUIRED.every((f) => existsSync(join(p, f)))) {
+      if (!found.includes(p)) found.push(p)
+      return
+    }
+    addAppDir(p)
+    addAppDir(join(p, "Application"))
+    addAppDir(join(p, "Marvis", "Application"))
+    let dir = p
+    for (let i = 0; i < hops && dirname(dir) !== dir; i++) {
+      addAppDir(join(dir, "Application"))
+      addAppDir(join(dir, "..", "Marvis", "Application"))
+      dir = dirname(dir)
+    }
+  }
+
+  for (const base of [process.env.LOCALAPPDATA, process.env.APPDATA]) {
+    if (!base) continue
+    const nmh = join(String(base), "Marvis", "nmh")
+    let files = []
+    try {
+      files = readdirSync(nmh).filter((f) => f.endsWith(".json"))
+    } catch {
+      continue
+    }
+    for (const f of files) {
+      try {
+        const exe = String(JSON.parse(readFileSync(join(nmh, f), "utf8"))?.path || "")
+        if (exe) addAny(exe)
+      } catch {
+        /* 单个配置坏了不影响其它 */
+      }
+    }
+  }
+
+  for (const base of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.ProgramW6432]) {
+    if (base) addAppDir(join(String(base), "Tencent", "Marvis", "Application"))
+  }
+
+  return found[0] || ""
+}
+
+let clientDirCache = null
+
+/** 实际生效的 native 目录：插件自带优先，缺失时直接读本机 Marvis 客户端 */
+export function nativeDir() {
+  if (REQUIRED.every((f) => existsSync(join(NATIVE_DIR, f)))) return NATIVE_DIR
+  if (clientDirCache === null) clientDirCache = findClientNativeDir()
+  return clientDirCache || NATIVE_DIR
+}
+
+/** 从 win32-native 路径里取客户端版本（...\Application\1.60.3600.59\win32-native） */
+function versionFromDir(dir) {
+  const m = /[\\/]Application[\\/]([^\\/]+)[\\/]win32-native$/i.exec(String(dir))
+  return m ? m[1] : ""
+}
+
 
 /** 上游 appKey —— 来自 Marvis 的 resources/.env 的 MARVIS_QIMEI_APPKEY */
 const APP_KEY = process.env.MARVIS_QIMEI_APPKEY || "0WIN06Y06DKV1IUQ"
@@ -95,14 +183,16 @@ function loadBeacon(common = {}) {
   }
   beaconTried = true
   try {
-    if (!REQUIRED.every((f) => existsSync(join(NATIVE_DIR, f)))) {
-      beaconError = `native/ 缺少文件：${REQUIRED.join(" / ")}（目录 ${NATIVE_DIR}）`
+    const dir = nativeDir()
+    if (!REQUIRED.every((f) => existsSync(join(dir, f)))) {
+      beaconError = `native/ 缺少文件：${REQUIRED.join(" / ")}（目录 ${dir}）`
       return null
     }
-    const mod = require(join(NATIVE_DIR, "beacon_napi.node"))
+    const mod = require(join(dir, "beacon_napi.node"))
     // 有的版本 init 返回 0，有的返回 undefined；调用失败也继续试着出票。
+    // 直接读客户端目录时用客户端自己的版本号，避免和 native/ 里的副本混用。
     try {
-      mod.init(APP_KEY, APP_VERSION)
+      mod.init(APP_KEY, versionFromDir(dir) || APP_VERSION)
     } catch (err) {
       beaconError = `init: ${err?.message ?? err}`
     }
@@ -128,7 +218,7 @@ function uskeyUrl() {
   }
   for (const name of ["uskey-url.txt", "uskey_url.txt"]) {
     try {
-      const v = readFileSync(join(NATIVE_DIR, name), "utf8").trim()
+      const v = readFileSync(join(nativeDir(), name), "utf8").trim()
       if (v) return v
     } catch {
       /* 文件不存在就继续 */
@@ -241,7 +331,7 @@ export function qimei36(common = {}) {
 
   for (const name of ["qimei36.txt", "qimei.txt"]) {
     try {
-      const v = readFileSync(join(NATIVE_DIR, name), "utf8").trim()
+      const v = readFileSync(join(nativeDir(), name), "utf8").trim()
       if (v) {
         qimeiCache = v
         return v
@@ -298,7 +388,7 @@ async function androidBunUskey(busInfo) {
     androidError = "process.versions.bun 不存在（当前不是 Bun 运行时）"
     return ""
   }
-  const libPath = join(NATIVE_DIR, "libqimei.so")
+  const libPath = join(nativeDir(), "libqimei.so")
   if (!existsSync(libPath)) return ""
   try {
     if (!androidLib) {
@@ -398,7 +488,8 @@ export function fingerprintStatus() {
   const qimei = qimei36()
   return {
     native,
-    nativeDir: NATIVE_DIR,
+    nativeDir: nativeDir(),
+    source: nativeDir() === NATIVE_DIR ? "plugin" : "client",
     qimei36: qimei ? `${qimei.slice(0, 6)}…` : "",
     qimei36Length: qimei.length,
     backend: androidLib ? "android-bun" : native ? "native" : uskeyUrl() ? "external" : "random",
