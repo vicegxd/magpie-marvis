@@ -89,25 +89,44 @@ const DEFAULT_OUTPUT = 32_000
  *   不猜、不补。`local_model` / `warmup_model` / `*placeholder` 是内部占位，不对外。
  */
 const TABLE = [
-  // ── 全量 18 槽位模型表（还原客户端全部槽位） ───────────────────
-  ["main-auto", "main-auto", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  ["deepseek-v4-pro-external", "deepseek-v4-pro-202606", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  // ⚠ 上下文窗口：实测 main-auto 发 400,000 字符（190,511 tokens）返回 200，
+  //   已远超 config_defaults.yaml 声明的 128k —— 所以按 1M 声明（用户要求，出问题再调）。
+  // ⚠ 2026-11-06 逐槽位实测（每槽连发 5 次、5 种不同难度提示词，路由 100% 稳定）。
+  //   显示名 = **真实模型名**，槽位名写进 id —— 卡片上看到的就是实际在跑什么。
+  // ⚠ 真实模型 id 不能直接当 `model` 传（会 400 无效模型id），只能填槽位名。
+  //
+  // 为什么不列 file-auto / computer-auto / browser-auto / app-auto：
+  //   前三个实测**全部**路由到 `deepseek-v4-1-flash-261017`，和 main-auto 一模一样，
+  //   列出来只会在列表里重复 4 条同名模型。main-auto 是主对话槽位，最稳定，留它一个。
+  //
+  // 已移除（上游 400 无效模型id / 500 / 空响应，不是我们这边的问题）：
+  //   glm-5v-turbo-thinking · claude-opus-4-6-thinking · memory-compress · profile-request-placeholder
+  //   kimi-k2.5（500 RPC）· hunyuan-2.0-instruct-20251111（空响应）· venus-vision-llm（→ default）
+
+  // ── DeepSeek ────────────────────────────────────────────────
+  ["main-auto", "deepseek-v4-1-flash-261017", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  // ⚠ 2026-11-13 实测：`deepseek-v4-pro-external` 回的是 `deepseek-v4-1-flash-261017`，
+  //   不是名字暗示的 pro —— 显示名跟着实际值走，并加后缀与上面的 main-auto 区分。
+  //   留这条的理由：auto 家族（main-auto / file-auto / computer-auto / browser-auto）
+  //   在服务端是**按账号**改路由的，这条固定映射不受影响 —— 账号被改路由时它是可用的替代槽位。
+  //
+  // ⚠ 2026-11-17（issue #43）：被改路由的号会落到**某个旧快照**，而旧快照的名字**不固定** ——
+  //   已知出现过 `deepseek-v4-flash-ga-260731`（#13）与 `deepseek-v4-flash-202605`（#43）。
+  //   所以别把任何具体名字写死成「降级落点」；判定只认响应体里的 `model`，
+  //   自查用 `node scripts/probe-served-model.mjs`。
+  //
+  // ⚠ 2026-11-15：后缀**必须是纯 ASCII、不能有空格与全角括号**（此前用的是 ` (防降级)`）。
+  //   用户实测在 VS Code Copilot 里选它会在回复阶段一直卡住（DSH 下同一条正常，见 issue #15）——
+  //   模型名带空格/中文在客户端那一层会被拿去做 header 或 URL 处理，非 ASCII 会出问题。
+  ["deepseek-v4-pro-external", "deepseek-v4-1-flash-261017-antidowngrade", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["hy3-preview-agent", "deepseek-v4-flash-ga-260731", 1_000_000, { reasoning: true, tools: true }],
+
+  // ── 其他厂商 ─────────────────────────────────────────────────
   ["hy3-preview-agent-real", "hy3", 1_000_000, { reasoning: true, tools: true }],
   ["claude-sonnet-4-6", "claude-sonnet-4-6", 1_000_000, { reasoning: true, tools: true, vision: true }],
   ["claude-opus-4-6", "claude-opus-4-6", 1_000_000, { reasoning: true, tools: true, vision: true }],
   ["gpt-5.4", "gpt-5.4-2026-03-05", 1_000_000, { reasoning: true, tools: true, vision: true }],
   ["hunyuan-turbos-vision", "HY-Vision-2.0-instruct", 32_000, { vision: true }],
-  ["app-auto", "app-auto", 1_000_000, { reasoning: true, tools: true }],
-  ["file-auto", "file-auto", 1_000_000, { reasoning: true, tools: true }],
-  ["computer-auto", "computer-auto", 1_000_000, { reasoning: true, tools: true }],
-  ["browser-auto", "browser-auto", 1_000_000, { reasoning: true, tools: true }],
-  ["hy4", "hy4", 1_000_000, { reasoning: true, tools: true }],
-  ["qwen-finetune-Dpo-1020", "qwen-finetune-Dpo-1020", 1_000_000, { reasoning: true, tools: true }],
-  ["deepseek-v4.1-flash-official", "deepseek-v4.1-flash-official", 1_000_000, { reasoning: true, tools: true }],
-  ["deepseek-v4.1-flash-external", "deepseek-v4.1-flash-external", 1_000_000, { reasoning: true, tools: true }],
-  ["hunyuan-2.0-instruct-20251111", "hunyuan-2.0-instruct-20251111", 1_000_000, { reasoning: true, tools: true }],
-  ["venus-vision-llm", "venus-vision-llm", 32_000, { vision: true }],
 ]
 
 /**
@@ -212,8 +231,8 @@ export const DISPLAY_BY_SLOT = Object.freeze(
  */
 const LEGACY_DISPLAY_ALIASES = Object.freeze({
   "deepseek-v4-pro-202606": "deepseek-v4-pro-external",
-  "deepseek-v4-1-flash-261017": "main-auto",
-  "deepseek-v4-1-flash-261017-antidowngrade": "deepseek-v4-pro-external",
+  // 0.2.23 / 0.2.24 用过的带中文后缀的显示名。0.2.25 换成纯 ASCII（见 TABLE 里的注释），
+  // 已经写好它的路由组不能因此 400。
   "deepseek-v4-1-flash-261017 (防降级)": "deepseek-v4-pro-external",
 })
 

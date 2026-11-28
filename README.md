@@ -135,6 +135,10 @@ Node 出票服务（需要 `native/` 的 4 个文件）。
 
 ### 开发兜底
 
+本仓库**不预置** `native/`，也不预置 `native/uskey-url.txt`。装完插件后必须二选一：
+放齐 4 个 native 文件，或设置 `MARVIS_USKEY_URL`（没有 native 二进制时不要创建空 `native/`，
+否则会被测试判为「目录存在但文件不齐」）。
+
 `MARVIS_ALLOW_RANDOM_USKEY=1`（默认）时，没有 native 或外部服务会退回随机 uskey，
 日志会打印警告。这个模式只用于开发；正式使用会被上游 `4100404` 拦截。
 想强制检查是否真的在出票，设 `MARVIS_ALLOW_RANDOM_USKEY=0`。

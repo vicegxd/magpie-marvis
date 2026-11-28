@@ -1,0 +1,4 @@
+# 复制为插件根目录 native/uskey-url.txt（先创建 native/）并改成实际出票服务地址。
+# 注意：native/ 一旦存在，必须同时放齐 beacon_napi.node / qimei.dll / beacon_sdk.dll / beacon_wrapper.dll。
+# 只有外部出票服务、没有 native 二进制时，建议用环境变量 MARVIS_USKEY_URL，不要创建 native/。
+http://127.0.0.1:4617/uskey
